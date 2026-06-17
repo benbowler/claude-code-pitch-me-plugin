@@ -8,7 +8,7 @@
     "url": "https://github.com/benbowler"
   },
   "homepage": "https://github.com/benbowler/agent-pitch-me",
-  "repository": "github:benbowler/agent-pitch-me",
+  "repository": "https://github.com/benbowler/agent-pitch-me",
   "license": "MIT",
   "keywords": [
     "tts",

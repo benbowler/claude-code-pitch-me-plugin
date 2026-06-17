@@ -214,7 +214,7 @@ Self-contained marketplace pattern: the plugin repo *also* publishes a
 **Install (from any Claude Code session):**
 
 ```
-/plugin marketplace add github:benbowler/agent-pitch-me
+/plugin marketplace add benbowler/agent-pitch-me
 /plugin install pitch-me
 ```
 
@@ -281,7 +281,8 @@ foundation in v0.1 makes this a ~30-line wrapper.
 
 | Consumer | Install command | Invocation |
 |---|---|---|
-| Claude Code user | `/plugin marketplace add github:benbowler/agent-pitch-me` then `/plugin install pitch-me` | `/pitch-me` |
+| Claude Code user | `/plugin marketplace add benbowler/agent-pitch-me` then `/plugin install pitch-me` | `/pitch-me` |
+| Claude Code user (SSH) | `/plugin marketplace add git@github.com:benbowler/agent-pitch-me.git` then `/plugin install pitch-me` | `/pitch-me` |
 | Codex (in any repo) | `pipx install git+https://github.com/benbowler/agent-pitch-me` | `pitch-me synth --plan … --json --non-interactive` |
 | CI / cron | `pipx install …` (same) | `PITCH_ME_PROVIDER=openai PITCH_ME_NON_INTERACTIVE=1 pitch-me synth …` |
 | MCP agent (v0.2) | (MCP marketplace) | `tools.synthesize_pitch(...)` |
@@ -648,7 +649,7 @@ Deliverables:
   compound-engineering reference exactly: `name` ("pitch-me"), `version`
   ("0.1.0"), `description`, `author` (object: `name`, `email`, `url`),
   `homepage` (`https://github.com/benbowler/agent-pitch-me`),
-  `repository` (`github:benbowler/agent-pitch-me`), `license` ("MIT"),
+  `repository` (`https://github.com/benbowler/agent-pitch-me`), `license` ("MIT"),
   `keywords`.
 - **`commands/pitch-me.md`** with:
   - Frontmatter: `name: pitch-me`, `description: ...`,

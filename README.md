@@ -36,7 +36,7 @@ into a single command.
 ### Path 1 — Claude Code (slash command)
 
 ```
-/plugin marketplace add github:benbowler/agent-pitch-me
+/plugin marketplace add benbowler/agent-pitch-me
 /plugin install pitch-me
 ```
 

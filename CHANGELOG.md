@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Install instructions: `/plugin marketplace add` takes `owner/repo`, not
+  `github:owner/repo`. Updated README, plan, and plugin manifest's
+  `repository` field (now full HTTPS URL).
+
 ### Added
 - Project scaffolding under `agent-pitch-me` public repo.
 - `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`
