@@ -1,0 +1,18 @@
+{
+  "name": "agent-pitch-me",
+  "owner": {
+    "name": "Ben Bowler",
+    "email": "ben@benbowler.com",
+    "url": "https://github.com/benbowler"
+  },
+  "plugins": [
+    {
+      "name": "pitch-me",
+      "source": ".",
+      "description": "Generate narrated audio pitches from plan markdown — a 60-second elevator and a 3–8 minute deep walkthrough.",
+      "version": "0.1.0",
+      "homepage": "https://github.com/benbowler/agent-pitch-me",
+      "tags": ["tts", "audio", "plans", "agents", "codex"]
+    }
+  ]
+}

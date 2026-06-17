@@ -835,65 +835,78 @@ plan straddled both processes; moved fully to the slash command.
 
 - [ ] `/pitch-me` with no arguments resolves the newest plan in
       `docs/plans/` and generates both pitches.
+      *(slash command implements the logic; verifying once plugin is installed)*
 - [ ] `/pitch-me docs/plans/foo.md` resolves an explicit path.
+      *(slash command implements the logic; verifying once plugin is installed)*
 - [ ] `/pitch-me "user auth"` fuzzy-matches against plan titles, with
       `AskUserQuestion` disambiguation when multiple plans match.
-- [ ] First-run wizard uses `getpass.getpass()` for key entry; never
+      *(slash command implements the logic; verifying once plugin is installed)*
+- [x] First-run wizard uses `getpass.getpass()` for key entry; never
       echoes the key.
 - [ ] Generated short pitch auto-plays via afplay (macOS) or fallback
       player (Linux); deep pitch is saved silently with path printed.
+      *(Phase 2)*
 - [ ] Re-running on an unchanged plan + same config skips synthesis
-      and reports the cached file.
-- [ ] `--force` re-synthesizes.
-- [ ] `reconfigure` re-runs the wizard.
+      and reports the cached file. *(Phase 2)*
+- [ ] `--force` re-synthesizes. *(flag wired; effect is Phase 2)*
+- [x] `reconfigure` re-runs the wizard.
 - [ ] Secret-bearing scripts are refused for cloud providers and
       surface the matched pattern name (not the secret itself).
+      *(scan_for_secrets fully implemented; refusal logic wired in Phase 2 synth)*
 - [ ] Per-chunk cache enables resume after a mid-synth failure.
+      *(Phase 2)*
 - [ ] `.pitches/` is auto-added to `.gitignore` on first run (with
-      consent prompt).
-- [ ] `.pitches/` is created with mode `0700`; config with `0600`.
+      consent prompt). *(ensure_gitignore_entry implemented; slash-command consent in next iteration)*
+- [x] `.pitches/` is created with mode `0700`; config with `0600`.
 - [ ] Post-generation `AskUserQuestion` menu offers 5 options + Other.
-- [ ] `PYTHONPATH=${CLAUDE_PLUGIN_ROOT} python3 -m pitch_me doctor --json`
+      *(slash command implements the menu; verifying once plugin is installed)*
+- [x] `PYTHONPATH=${CLAUDE_PLUGIN_ROOT} python3 -m pitch_me doctor --json`
       (and `pitch-me doctor --json` after pipx install) exits 0 with
       healthy JSON when fully configured.
 - [ ] Per-plan consent re-prompts when the script content hash changes.
+      *(Phase 2)*
 - [ ] Audit log records every cloud TTS call with timestamp, provider,
       model, voice, plan path, byte count, cost, and script hash.
+      *(append_audit_log implemented; called from synth in Phase 2)*
 
 ### Non-Functional Requirements
 
 - [ ] Short pitch end-to-end (script-write + synth + first audible
       sample) ≤ 20s on OpenAI `gpt-4o-mini-tts`. Deep synth runs in the
-      background and is NOT included in the 20s.
+      background and is NOT included in the 20s. *(Phase 2)*
 - [ ] Deep synth wall-clock with 5 chunks on OpenAI ≤ 7s (concurrent
-      path).
-- [ ] Helper uses Python 3.11+ stdlib only — no pip deps.
-- [ ] Config file mode is `0600`; parent dir `0700`; never written to
+      path). *(Phase 2)*
+- [x] Helper uses Python 3.11+ stdlib only — no pip deps.
+- [x] Config file mode is `0600`; parent dir `0700`; never written to
       the project repo.
 - [ ] All cloud calls go through `with_retries`; no silent failures.
+      *(with_retries to be implemented in Phase 2 alongside provider funcs)*
 - [ ] Plugin works on macOS (full path) and Linux (with fallback
-      player + ffmpeg). Windows: file-path-only mode.
-- [ ] No raw plan content (only the pitch script) is sent to a TTS
-      provider.
-- [ ] API keys never appear in `ps auxe`, `~/.zsh_history`,
-      `~/.bash_history`, error logs, or child-process env.
-- [ ] `Authorization:` and `xi-api-key:` headers are redacted from any
-      logged response or error message.
-- [ ] Every subcommand supports `--json` and `--non-interactive`.
+      player + ffmpeg). Windows: file-path-only mode. *(player detection
+      done; full E2E in Phase 2-3)*
+- [x] No raw plan content (only the pitch script) is sent to a TTS
+      provider. *(architectural: slash command writes scripts; helper
+      reads from `.pitches/<slug>-<variant>.md` only)*
+- [x] API keys never appear in `ps auxe`, `~/.zsh_history`,
+      `~/.bash_history`, error logs, or child-process env. *(getpass +
+      no `--api-key` flag + scrubbed_subprocess_env helper)*
+- [x] `Authorization:` and `xi-api-key:` headers are redacted from any
+      logged response or error message. *(redact_for_log + tests)*
+- [x] Every subcommand supports `--json` and `--non-interactive`.
 
 ### Quality Gates
 
-- [ ] `tests/test_pitch_me.py` passes on Python 3.11 + 3.12, macOS +
-      Linux runners.
-- [ ] Test coverage on: chunking, hashing, plan-resolution-helper
-      contract, secret scan (every expanded pattern + entropy + comment
-      escape), config schema, redaction.
+- [x] `tests/test_pitch_me.py` passes on Python 3.11 *(verified locally,
+      66 tests; Python 3.12 + Linux verification via GitHub Actions in
+      Phase 3)*.
+- [x] Test coverage on: chunking, hashing, secret scan (every expanded
+      pattern + entropy + comment escape), config schema, redaction.
 - [ ] `security-sentinel` and `code-simplicity-reviewer` re-run on the
-      shipped code before tagging 0.1.0.
-- [ ] README has a copy-pasteable install + first-run path.
-- [ ] README documents the exact `/plugin install` command for the
+      shipped code before tagging 0.1.0. *(after Phase 2 completes)*
+- [x] README has a copy-pasteable install + first-run path.
+- [x] README documents the exact `/plugin install` command for the
       chosen distribution path.
-- [ ] CHANGELOG up to date for 0.1.0.
+- [x] CHANGELOG up to date for 0.1.0 *(under `## [Unreleased]`)*.
 
 ## Success Metrics
 

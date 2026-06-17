@@ -1,0 +1,40 @@
+[project]
+name = "agent-pitch-me"
+version = "0.1.0"
+description = "Generate narrated audio pitches from plan markdown — a 60-second elevator and a 3–8 minute deep walkthrough."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Ben Bowler", email = "ben@benbowler.com" }]
+keywords = ["tts", "audio", "plans", "narration", "openai", "elevenlabs", "agents", "codex", "claude-code"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+
+# Stdlib only — no runtime dependencies. This is a hard architectural
+# constraint from the plan; do not add deps without a deepen-pass
+# discussion. tomllib + urllib + concurrent.futures cover everything.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/benbowler/agent-pitch-me"
+Repository = "https://github.com/benbowler/agent-pitch-me"
+Issues = "https://github.com/benbowler/agent-pitch-me/issues"
+
+[project.scripts]
+pitch-me = "pitch_me:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pitch_me"]

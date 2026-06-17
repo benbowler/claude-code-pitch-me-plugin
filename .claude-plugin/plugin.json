@@ -1,0 +1,23 @@
+{
+  "name": "pitch-me",
+  "version": "0.1.0",
+  "description": "Generate narrated audio pitches from plan markdown — a 60-second elevator and a 3–8 minute deep walkthrough.",
+  "author": {
+    "name": "Ben Bowler",
+    "email": "ben@benbowler.com",
+    "url": "https://github.com/benbowler"
+  },
+  "homepage": "https://github.com/benbowler/agent-pitch-me",
+  "repository": "github:benbowler/agent-pitch-me",
+  "license": "MIT",
+  "keywords": [
+    "tts",
+    "audio",
+    "plans",
+    "narration",
+    "openai",
+    "elevenlabs",
+    "agents",
+    "codex"
+  ]
+}
