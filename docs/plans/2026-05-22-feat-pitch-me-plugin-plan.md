@@ -844,18 +844,21 @@ plan straddled both processes; moved fully to the slash command.
       *(slash command implements the logic; verifying once plugin is installed)*
 - [x] First-run wizard uses `getpass.getpass()` for key entry; never
       echoes the key.
-- [ ] Generated short pitch auto-plays via afplay (macOS) or fallback
+- [x] Generated short pitch auto-plays via afplay (macOS) or fallback
       player (Linux); deep pitch is saved silently with path printed.
-      *(Phase 2)*
-- [ ] Re-running on an unchanged plan + same config skips synthesis
-      and reports the cached file. *(Phase 2)*
-- [ ] `--force` re-synthesizes. *(flag wired; effect is Phase 2)*
+      *(play_variant + cmd_play; full E2E verified with `say`)*
+- [x] Re-running on an unchanged plan + same config skips synthesis
+      and reports the cached file. *(output cache via
+      `.<file>.meta.json` sidecar; verified in TestSynthVariantEndToEnd)*
+- [x] `--force` re-synthesizes.
 - [x] `reconfigure` re-runs the wizard.
-- [ ] Secret-bearing scripts are refused for cloud providers and
+- [x] Secret-bearing scripts are refused for cloud providers and
       surface the matched pattern name (not the secret itself).
-      *(scan_for_secrets fully implemented; refusal logic wired in Phase 2 synth)*
-- [ ] Per-chunk cache enables resume after a mid-synth failure.
-      *(Phase 2)*
+      *(SecretDetectedError carries `pattern_name`; raised in
+      `synth_variant` before any HTTP call)*
+- [x] Per-chunk cache enables resume after a mid-synth failure.
+      *(`.pitches/.cache/<slug>-<variant>/chunk-NN-<hash>.<ext>`;
+      content-addressed so chunk reuse survives across runs)*
 - [ ] `.pitches/` is auto-added to `.gitignore` on first run (with
       consent prompt). *(ensure_gitignore_entry implemented; slash-command consent in next iteration)*
 - [x] `.pitches/` is created with mode `0700`; config with `0600`.
@@ -864,11 +867,14 @@ plan straddled both processes; moved fully to the slash command.
 - [x] `PYTHONPATH=${CLAUDE_PLUGIN_ROOT} python3 -m pitch_me doctor --json`
       (and `pitch-me doctor --json` after pipx install) exits 0 with
       healthy JSON when fully configured.
-- [ ] Per-plan consent re-prompts when the script content hash changes.
-      *(Phase 2)*
-- [ ] Audit log records every cloud TTS call with timestamp, provider,
+- [x] Per-plan consent re-prompts when the script content hash changes.
+      *(`check_consent_or_prompt` reads
+      `~/.config/pitch-me/consent.toml`; `say` exempt;
+      `PITCH_ME_AUTO_CONSENT=1` suppresses)*
+- [x] Audit log records every cloud TTS call with timestamp, provider,
       model, voice, plan path, byte count, cost, and script hash.
-      *(append_audit_log implemented; called from synth in Phase 2)*
+      *(`append_audit_log` called from `synth_variant` for cloud
+      providers only)*
 
 ### Non-Functional Requirements
 
@@ -880,8 +886,9 @@ plan straddled both processes; moved fully to the slash command.
 - [x] Helper uses Python 3.11+ stdlib only — no pip deps.
 - [x] Config file mode is `0600`; parent dir `0700`; never written to
       the project repo.
-- [ ] All cloud calls go through `with_retries`; no silent failures.
-      *(with_retries to be implemented in Phase 2 alongside provider funcs)*
+- [x] All cloud calls go through `with_retries`; no silent failures.
+      *(`synth_openai` and `synth_elevenlabs` wrapped via
+      `with_retries(lambda: http_post_json(...))`)*
 - [ ] Plugin works on macOS (full path) and Linux (with fallback
       player + ffmpeg). Windows: file-path-only mode. *(player detection
       done; full E2E in Phase 2-3)*

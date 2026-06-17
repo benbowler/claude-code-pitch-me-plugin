@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -500,41 +501,395 @@ class TestInitNonInteractive(unittest.TestCase):
             self.assertEqual(payload["exit_code"], 2)
 
 
-class TestSynthAndPlayStubs(unittest.TestCase):
-    def test_synth_returns_phase2_error(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            plan = Path(td) / "foo.md"
-            plan.write_text("# plan", encoding="utf-8")
-            buf = io.StringIO()
-            err = io.StringIO()
-            with redirect_stdout(buf), redirect_stderr(err):
-                rc = main([
-                    "synth", "--plan", str(plan),
-                    "--variant", "short", "--json",
-                ])
-            self.assertEqual(rc, 1)
-            payload = json.loads(buf.getvalue().strip())
-            self.assertEqual(payload["ok"], False)
-            self.assertIn("Phase 2", payload["message"])
+class TestSynthAndPlayCLI(unittest.TestCase):
+    def _isolate_env(self) -> dict[str, str]:
+        # Strip pitch-me + provider keys so no ambient config bleeds in.
+        clean = {
+            k: v for k, v in os.environ.items()
+            if not (
+                k.startswith("PITCH_ME_")
+                or k in ("OPENAI_API_KEY", "ELEVENLABS_API_KEY")
+            )
+        }
+        clean["PITCH_ME_CONFIG"] = "/nonexistent/path/config.toml"
+        return clean
 
-    def test_play_returns_phase2_error(self) -> None:
+    def test_synth_fails_without_config_exit_2(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             plan = Path(td) / "foo.md"
             plan.write_text("# plan", encoding="utf-8")
-            buf = io.StringIO()
-            err = io.StringIO()
-            with redirect_stdout(buf), redirect_stderr(err):
-                rc = main([
-                    "play", "--plan", str(plan),
-                    "--variant", "short", "--json",
-                ])
-            self.assertEqual(rc, 1)
+            with patch.dict(os.environ, self._isolate_env(), clear=True):
+                # Reload module-level CONFIG_PATH constant.
+                with patch.object(pitch_me, "CONFIG_PATH", Path(td) / "no.toml"):
+                    buf = io.StringIO()
+                    err = io.StringIO()
+                    with redirect_stdout(buf), redirect_stderr(err):
+                        rc = main([
+                            "synth", "--plan", str(plan),
+                            "--variant", "short", "--json",
+                        ])
+            self.assertEqual(rc, 2)
+            payload = json.loads(buf.getvalue().strip())
+            self.assertEqual(payload["error"], "ConfigError")
+
+    def test_play_fails_without_audio_exit_3(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            plan = Path(td) / "foo.md"
+            plan.write_text("# plan", encoding="utf-8")
+            cwd_before = os.getcwd()
+            os.chdir(td)
+            try:
+                buf = io.StringIO()
+                err = io.StringIO()
+                with redirect_stdout(buf), redirect_stderr(err):
+                    rc = main([
+                        "play", "--plan", str(plan),
+                        "--variant", "short", "--json",
+                    ])
+                self.assertEqual(rc, 3)
+                payload = json.loads(buf.getvalue().strip())
+                self.assertEqual(payload["error"], "PlanNotFoundError")
+            finally:
+                os.chdir(cwd_before)
+
+    def test_synth_relative_plan_path_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            # Set up config so we don't fail at the config check first.
+            cfg_path = Path(td) / "config.toml"
+            cfg = Config(provider="say", voice="Samantha")
+            save_config(cfg, cfg_path)
+            env = self._isolate_env()
+            env["PITCH_ME_CONFIG"] = str(cfg_path)
+            env["PITCH_ME_PROVIDER"] = "say"
+            env["PITCH_ME_VOICE"] = "Samantha"
+            with patch.dict(os.environ, env, clear=True):
+                with patch.object(pitch_me, "CONFIG_PATH", cfg_path):
+                    buf = io.StringIO()
+                    err = io.StringIO()
+                    with redirect_stdout(buf), redirect_stderr(err):
+                        rc = main([
+                            "synth", "--plan", "relative/foo.md",
+                            "--variant", "short", "--json",
+                        ])
+            self.assertEqual(rc, 3)
+            payload = json.loads(buf.getvalue().strip())
+            self.assertEqual(payload["error"], "PlanNotFoundError")
 
 
 class TestVersion(unittest.TestCase):
     def test_version_constant_matches_pyproject(self) -> None:
         # The version constant should be a non-empty SemVer-ish string.
         self.assertRegex(pitch_me.__version__, r"^\d+\.\d+\.\d+")
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 tests
+# ---------------------------------------------------------------------------
+
+
+class TestWithRetries(unittest.TestCase):
+    def test_succeeds_first_try(self) -> None:
+        calls = []
+        def fn() -> str:
+            calls.append(1)
+            return "ok"
+        result = pitch_me.with_retries(fn)
+        self.assertEqual(result, "ok")
+        self.assertEqual(len(calls), 1)
+
+    def test_retries_on_transient(self) -> None:
+        attempts: list[int] = []
+        def fn() -> str:
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise pitch_me.TransientProviderError("flaky")
+            return "ok"
+        # Patch sleep to make this fast.
+        with patch("pitch_me.time.sleep"):
+            result = pitch_me.with_retries(fn)
+        self.assertEqual(result, "ok")
+        self.assertEqual(len(attempts), 3)
+
+    def test_gives_up_after_max_attempts(self) -> None:
+        def fn() -> str:
+            raise pitch_me.TransientProviderError("always fail")
+        with patch("pitch_me.time.sleep"):
+            with self.assertRaises(pitch_me.TransientProviderError):
+                pitch_me.with_retries(fn, attempts=2)
+
+    def test_does_not_retry_non_transient(self) -> None:
+        attempts: list[int] = []
+        def fn() -> str:
+            attempts.append(1)
+            raise pitch_me.ProviderError("hard fail (401)")
+        with self.assertRaises(pitch_me.ProviderError):
+            pitch_me.with_retries(fn)
+        self.assertEqual(len(attempts), 1)
+
+
+class TestParsePitchScript(unittest.TestCase):
+    def test_valid_minimal(self) -> None:
+        text = (
+            "---\n"
+            "schema: 1\n"
+            "slug: foo\n"
+            "variant: short\n"
+            "plan: docs/plans/foo.md\n"
+            "target_seconds: 60\n"
+            "target_words: 150\n"
+            "---\n"
+            "Body goes here.\n"
+        )
+        meta, body = pitch_me.parse_pitch_script(text, source=Path("/tmp/x.md"))
+        self.assertEqual(meta["schema"], 1)
+        self.assertEqual(meta["variant"], "short")
+        self.assertEqual(meta["target_seconds"], 60)
+        self.assertIn("Body", body)
+
+    def test_unknown_key_rejected(self) -> None:
+        text = "---\nprovider_hint: openai\n---\nbody\n"
+        with self.assertRaises(ConfigError) as cm:
+            pitch_me.parse_pitch_script(text, source=Path("/tmp/x.md"))
+        self.assertIn("provider_hint", str(cm.exception))
+
+    def test_no_frontmatter_rejected(self) -> None:
+        with self.assertRaises(ConfigError):
+            pitch_me.parse_pitch_script("just body\n", source=Path("/tmp/x.md"))
+
+    def test_unclosed_frontmatter_rejected(self) -> None:
+        text = "---\nslug: foo\nbody continues\n"
+        with self.assertRaises(ConfigError):
+            pitch_me.parse_pitch_script(text, source=Path("/tmp/x.md"))
+
+
+class TestChunkCachePath(unittest.TestCase):
+    def test_deterministic(self) -> None:
+        cfg = Config(provider="openai", voice="nova", model="gpt-4o-mini-tts")
+        a = pitch_me.chunk_cache_path(Path("/tmp/cache"), 0, "hello world", cfg, "mp3")
+        b = pitch_me.chunk_cache_path(Path("/tmp/cache"), 0, "hello world", cfg, "mp3")
+        self.assertEqual(a, b)
+
+    def test_different_text_different_path(self) -> None:
+        cfg = Config(provider="openai", voice="nova", model="gpt-4o-mini-tts")
+        a = pitch_me.chunk_cache_path(Path("/tmp/cache"), 0, "hello", cfg, "mp3")
+        b = pitch_me.chunk_cache_path(Path("/tmp/cache"), 0, "world", cfg, "mp3")
+        self.assertNotEqual(a, b)
+
+
+class TestConsentRoundtrip(unittest.TestCase):
+    def test_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(pitch_me, "CONSENT_PATH", Path(td) / "consent.toml"):
+                self.assertEqual(pitch_me.load_consent(), {})
+                pitch_me.save_consent({"/p/foo.md": "deadbeef"})
+                self.assertEqual(
+                    pitch_me.load_consent(), {"/p/foo.md": "deadbeef"}
+                )
+
+    def test_check_consent_skips_say_provider(self) -> None:
+        # `say` is local; consent is a no-op.
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(pitch_me, "CONSENT_PATH", Path(td) / "consent.toml"):
+                pitch_me.check_consent_or_prompt(
+                    Path("/tmp/plan.md"), "hash", "say",
+                    non_interactive=True,
+                )  # should not raise
+
+    def test_check_consent_non_interactive_first_time(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(pitch_me, "CONSENT_PATH", Path(td) / "consent.toml"):
+                with self.assertRaises(ConfigError):
+                    pitch_me.check_consent_or_prompt(
+                        Path("/tmp/plan.md"), "newhash", "openai",
+                        non_interactive=True,
+                    )
+
+    def test_check_consent_passes_when_hash_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cpath = Path(td) / "consent.toml"
+            with patch.object(pitch_me, "CONSENT_PATH", cpath):
+                plan = Path(td) / "plan.md"
+                plan.write_text("# x", encoding="utf-8")
+                pitch_me.save_consent({str(plan.resolve()): "knownhash"})
+                # No raise = success.
+                pitch_me.check_consent_or_prompt(
+                    plan, "knownhash", "openai",
+                    non_interactive=True,
+                )
+
+
+class TestCostGuardrail(unittest.TestCase):
+    def test_under_ceiling_is_silent(self) -> None:
+        cfg = Config(provider="openai", voice="nova")
+        # Default ceiling is $0.25; $0.10 is under.
+        pitch_me.check_cost_or_prompt(0.10, cfg, non_interactive=True)  # no raise
+
+    def test_over_ceiling_non_interactive_raises(self) -> None:
+        cfg = Config(provider="openai", voice="nova")
+        with self.assertRaises(CostCeilingError) as cm:
+            pitch_me.check_cost_or_prompt(0.50, cfg, non_interactive=True)
+        self.assertEqual(cm.exception.estimated_usd, 0.50)
+
+
+class TestProviderHTTPMocked(unittest.TestCase):
+    """Verify provider HTTP shape via mocked urlopen — no network."""
+
+    def _mock_response(self, payload: bytes = b"\x00\x01MP3") -> Any:
+        class Resp:
+            def __init__(self, data: bytes) -> None:
+                self._data = data
+            def __enter__(self) -> "Resp":
+                return self
+            def __exit__(self, *a: Any) -> None:
+                return None
+            def read(self) -> bytes:
+                return self._data
+        return Resp(payload)
+
+    def test_openai_calls_correct_url_and_includes_auth(self) -> None:
+        captured: dict[str, Any] = {}
+        def fake_urlopen(req: Any, **kwargs: Any) -> Any:
+            captured["url"] = req.full_url
+            captured["headers"] = dict(req.headers)
+            captured["data"] = req.data
+            return self._mock_response(b"audio")
+        cfg = Config(
+            provider="openai", voice="nova",
+            model="gpt-4o-mini-tts",
+            instructions="warm and clear",
+            openai_api_key="sk-test-1234567890",
+        )
+        with patch("pitch_me.urllib.request.urlopen", side_effect=fake_urlopen):
+            data = pitch_me.synth_openai(pitch_me.Chunk(0, "hello"), cfg)
+        self.assertEqual(data, b"audio")
+        self.assertEqual(captured["url"], "https://api.openai.com/v1/audio/speech")
+        # Bearer header present (Authorization is title-cased by urllib).
+        self.assertIn("Authorization", captured["headers"])
+        self.assertTrue(captured["headers"]["Authorization"].startswith("Bearer "))
+        body = json.loads(captured["data"].decode("utf-8"))
+        self.assertEqual(body["voice"], "nova")
+        self.assertEqual(body["response_format"], "mp3")
+        self.assertEqual(body["model"], "gpt-4o-mini-tts")
+        # instructions field only sent when cfg.instructions is set AND
+        # the model is gpt-4o-mini-tts.
+        self.assertEqual(body["instructions"], "warm and clear")
+
+    def test_openai_raises_config_error_without_key(self) -> None:
+        cfg = Config(provider="openai", voice="nova", model="gpt-4o-mini-tts")
+        # Make sure no env var is set.
+        clean = {
+            k: v for k, v in os.environ.items()
+            if k != "OPENAI_API_KEY"
+        }
+        with patch.dict(os.environ, clean, clear=True):
+            with self.assertRaises(ConfigError):
+                pitch_me.synth_openai(pitch_me.Chunk(0, "hi"), cfg)
+
+    def test_elevenlabs_resolves_voice_name(self) -> None:
+        captured: dict[str, Any] = {}
+        def fake_urlopen(req: Any, **kwargs: Any) -> Any:
+            captured["url"] = req.full_url
+            captured["headers"] = dict(req.headers)
+            return self._mock_response(b"audio")
+        cfg = Config(
+            provider="elevenlabs", voice="Rachel",
+            model="eleven_multilingual_v2",
+            elevenlabs_api_key="xi-key",
+        )
+        with patch("pitch_me.urllib.request.urlopen", side_effect=fake_urlopen):
+            pitch_me.synth_elevenlabs(pitch_me.Chunk(0, "hi"), cfg)
+        rachel_id = pitch_me.ELEVENLABS_VOICE_IDS["Rachel"]
+        self.assertIn(rachel_id, captured["url"])
+        # Header is title-cased by urllib's "capitalize" of "Xi-api-key".
+        header_keys_lower = {k.lower() for k in captured["headers"]}
+        self.assertIn("xi-api-key", header_keys_lower)
+
+    def test_elevenlabs_unknown_voice_name_rejected(self) -> None:
+        cfg = Config(
+            provider="elevenlabs", voice="NotAVoice",
+            model="eleven_multilingual_v2",
+            elevenlabs_api_key="xi-key",
+        )
+        with self.assertRaises(ConfigError):
+            pitch_me.synth_elevenlabs(pitch_me.Chunk(0, "hi"), cfg)
+
+    def test_http_429_is_transient(self) -> None:
+        def fake_urlopen(req: Any, **kwargs: Any) -> Any:
+            raise __import__("urllib.error", fromlist=["HTTPError"]).HTTPError(
+                req.full_url, 429, "rate limited", {}, io.BytesIO(b"slow down"),
+            )
+        cfg = Config(
+            provider="openai", voice="nova",
+            model="gpt-4o-mini-tts",
+            openai_api_key="sk-x",
+        )
+        with patch("pitch_me.urllib.request.urlopen", side_effect=fake_urlopen):
+            with patch("pitch_me.time.sleep"):  # skip real sleeping
+                with self.assertRaises(pitch_me.TransientProviderError):
+                    pitch_me.synth_openai(pitch_me.Chunk(0, "hi"), cfg)
+
+
+class TestSynthSayIntegration(unittest.TestCase):
+    """End-to-end smoke test of the `say` provider on macOS only."""
+
+    @unittest.skipUnless(
+        sys.platform == "darwin" and shutil.which("say") and shutil.which("afconvert"),
+        "say + afconvert required (macOS only)",
+    )
+    def test_say_produces_m4a(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out.m4a"
+            pitch_me.synth_say("hello world", "Samantha", out)
+            self.assertTrue(out.exists())
+            self.assertGreater(out.stat().st_size, 0)
+
+
+class TestSynthVariantEndToEnd(unittest.TestCase):
+    """End-to-end test through the synth pipeline with `say` (no network)."""
+
+    @unittest.skipUnless(
+        sys.platform == "darwin" and shutil.which("say") and shutil.which("afconvert"),
+        "say + afconvert required (macOS only)",
+    )
+    def test_full_pipeline_say(self) -> None:
+        import shutil as _shutil  # noqa: F401  # silence unused warning
+        with tempfile.TemporaryDirectory() as td:
+            cwd_before = os.getcwd()
+            os.chdir(td)
+            try:
+                plan = Path(td) / "plan.md"
+                plan.write_text("# fake plan", encoding="utf-8")
+                slug = pitch_me.slugify(plan.name)
+                pitches = pitch_me.ensure_pitches_dir(Path(td))
+                script = pitches / f"{slug}-short.md"
+                script.write_text(
+                    "---\n"
+                    "schema: 1\n"
+                    "slug: plan\n"
+                    "variant: short\n"
+                    "plan: plan.md\n"
+                    "target_seconds: 5\n"
+                    "target_words: 10\n"
+                    "---\n"
+                    "Hello world. Pitch test.\n",
+                    encoding="utf-8",
+                )
+                cfg = Config(provider="say", voice="Samantha")
+                result = pitch_me.synth_variant(
+                    plan, "short", cfg, non_interactive=True,
+                )
+                self.assertTrue(result.path.exists())
+                self.assertEqual(result.provider, "say")
+                self.assertEqual(result.chunks, 1)
+                self.assertFalse(result.cached)
+
+                # Second run should hit cache.
+                result2 = pitch_me.synth_variant(
+                    plan, "short", cfg, non_interactive=True,
+                )
+                self.assertTrue(result2.cached)
+            finally:
+                os.chdir(cwd_before)
 
 
 if __name__ == "__main__":
